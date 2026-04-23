@@ -17,10 +17,13 @@ export default function AppLayout() {
   const closeTimer = useRef<number | null>(null);
 
   useEffect(() => {
+    // 如果走的是 background location 模式(点首页卡片开 Modal),不要滚动背景页
+    const state = location.state as { backgroundLocation?: unknown } | null;
+    if (state?.backgroundLocation) return;
     if (SCROLL_TOP_ROUTES.includes(location.pathname) || location.pathname.startsWith("/n/")) {
       window.scrollTo(0, 0);
     }
-  }, [location.pathname]);
+  }, [location.pathname, location.state]);
 
   useEffect(() => setMenuOpen(false), [location.pathname]);
 

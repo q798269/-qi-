@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Link, useNavigationType, useSearchParams } from "react-router-dom";
-import { useQuery, keepPreviousData } from "@tanstack/react-query";
+import { Link, useLocation, useNavigationType, useSearchParams } from "react-router-dom";
+import { useQuery, useInfiniteQuery } from "@tanstack/react-query";
 import { awardApi, nominationApi, type SortKey } from "@/api";
-import { Heart, MessageCircle, Share2, Keyboard, Wrench, BookOpen, Search, PenSquare } from "lucide-react";
+import { Heart, MessageCircle, Share2, Keyboard, Wrench, BookOpen, Search, PenSquare, ArrowUp, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import PosterCover from "@/components/PosterCover";
 
@@ -20,26 +20,26 @@ const SCROLL_KEY = "home:scroll";
 export default function Home() {
   const [params, setParams] = useSearchParams();
   const navType = useNavigationType();
+  const location = useLocation();
 
   const sort: SortKey = (SORT_KEYS as string[]).includes(params.get("sort") ?? "")
     ? (params.get("sort") as SortKey)
     : "default";
   const q = params.get("q") ?? "";
-  const page = Math.max(1, Number(params.get("page")) || 1);
   const awardIdRaw = params.get("award_id");
   const awardId = awardIdRaw ? Number(awardIdRaw) : undefined;
 
-  const updateParams = (patch: Record<string, string | number | undefined>, opts?: { resetPage?: boolean }) => {
+  const updateParams = (patch: Record<string, string | number | undefined>) => {
     const next = new URLSearchParams(params);
     for (const [k, v] of Object.entries(patch)) {
       if (v === undefined || v === "" || v === null) next.delete(k);
       else next.set(k, String(v));
     }
-    if (opts?.resetPage) next.delete("page");
     setParams(next, { replace: true });
   };
 
   const searchRef = useRef<HTMLInputElement>(null);
+  const contentTopRef = useRef<HTMLDivElement>(null);
   const size = 20;
 
   const { data: awards } = useQuery({
@@ -48,23 +48,38 @@ export default function Home() {
     staleTime: 5 * 60 * 1000,
   });
 
-  const { data, isLoading, isFetching } = useQuery({
-    queryKey: ["nominations", sort, q, page, awardId],
-    queryFn: () => nominationApi.list({ sort, page, size, q: q || undefined, award_id: awardId }),
-    placeholderData: keepPreviousData,
+  const {
+    data,
+    isLoading,
+    isFetching,
+    isFetchingNextPage,
+    fetchNextPage,
+    hasNextPage,
+  } = useInfiniteQuery({
+    queryKey: ["nominations", sort, q, awardId],
+    queryFn: ({ pageParam }) =>
+      nominationApi.list({ sort, page: pageParam as number, size, q: q || undefined, award_id: awardId }),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.items.length, 0);
+      return loaded < lastPage.total ? pages.length + 1 : undefined;
+    },
+    // 切筛选/排序时保留旧内容，避免页面抖动；由顶部加载胶囊提示正在刷新
+    placeholderData: (prev) => prev,
   });
 
-  const totalPages = data ? Math.max(1, Math.ceil(data.total / size)) : 1;
+  const items = data?.pages.flatMap((p) => p.items) ?? [];
+  const total = data?.pages[0]?.total ?? 0;
 
   const goldKeyboard = awards?.find((a) => a.code === "gold_keyboard");
   const goldWrench = awards?.find((a) => a.code === "gold_wrench");
 
   const toggleAward = (id?: number) => {
     const next = awardId === id ? undefined : id;
-    updateParams({ award_id: next }, { resetPage: true });
+    updateParams({ award_id: next });
   };
 
-  // 滚动位置保存/恢复：滚动时持续写 sessionStorage，POP 返回时在数据就绪后还原
+  // 滚动位置保存/恢复：滚动时持续写 sessionStorage，POP 返回时等数据加载到足够高度再还原
   const scrollKey = `${SCROLL_KEY}:${params.toString()}`;
   const pendingRestoreRef = useRef<number | null>(null);
   const initRef = useRef(false);
@@ -76,21 +91,36 @@ export default function Home() {
     }
   }
 
-  useEffect(() => {
-    if (pendingRestoreRef.current != null && data) {
-      const y = pendingRestoreRef.current;
-      pendingRestoreRef.current = null;
-      // 等布局完成后再滚
-      requestAnimationFrame(() => window.scrollTo(0, y));
-    }
-  }, [data]);
+  // 切换筛选/排序时不滚动，原地刷新；POP 还原交给下面的 effect
+  // （先前切换筛选会回到顶部，现在改为保持位置 + 顶部加载胶囊）
 
+  // POP 还原：内容高度够了再滚，不够就继续拉下一页
+  useEffect(() => {
+    if (pendingRestoreRef.current == null || !data) return;
+    const y = pendingRestoreRef.current;
+    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+    if (y <= maxScroll + 2) {
+      pendingRestoreRef.current = null;
+      requestAnimationFrame(() => window.scrollTo(0, y));
+      return;
+    }
+    if (hasNextPage && !isFetchingNextPage) {
+      fetchNextPage();
+    } else {
+      pendingRestoreRef.current = null;
+      requestAnimationFrame(() => window.scrollTo(0, Math.max(0, maxScroll)));
+    }
+  }, [data, hasNextPage, isFetchingNextPage, fetchNextPage]);
+
+  // 持续保存滚动位置
   useEffect(() => {
     let rafId = 0;
     const onScroll = () => {
+      if (window.location.pathname !== "/") return;
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
+        if (window.location.pathname !== "/") return;
         sessionStorage.setItem(scrollKey, String(window.scrollY));
       });
     };
@@ -100,6 +130,23 @@ export default function Home() {
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [scrollKey]);
+
+  // 触底哨兵 + IntersectionObserver 自动加载下一页
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && hasNextPage && !isFetchingNextPage) {
+          fetchNextPage();
+        }
+      },
+      { rootMargin: "600px 0px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-4">
@@ -149,16 +196,16 @@ export default function Home() {
         <input
           ref={searchRef}
           value={q}
-          onChange={(e) => updateParams({ q: e.target.value }, { resetPage: true })}
+          onChange={(e) => updateParams({ q: e.target.value })}
           placeholder="搜索关键字"
           className="h-9 px-3 rounded-full border bg-white text-sm flex-1"
         />
       </div>
-      <div className="flex gap-1 mb-4 border-b overflow-x-auto">
+      <div ref={contentTopRef} className="scroll-mt-16 flex gap-1 mb-4 border-b overflow-x-auto">
         {TABS.map((t) => (
           <button
             key={t.key}
-            onClick={() => updateParams({ sort: t.key === "default" ? undefined : t.key }, { resetPage: true })}
+            onClick={() => updateParams({ sort: t.key === "default" ? undefined : t.key })}
             className={cn(
               "px-3 h-9 text-sm whitespace-nowrap border-b-2 -mb-px",
               sort === t.key ? "text-brand border-brand font-medium" : "text-neutral-500 border-transparent",
@@ -169,16 +216,16 @@ export default function Home() {
         ))}
       </div>
 
-      {(isLoading || isFetching) && (
+      {(isLoading || (isFetching && !isFetchingNextPage)) && (
         <div className="fixed top-20 left-1/2 -translate-x-1/2 z-30 bg-white/90 border rounded-full px-3 py-1 shadow-sm text-xs text-neutral-500 flex items-center gap-2">
           <span className="inline-block w-3 h-3 border-2 border-neutral-300 border-t-brand rounded-full animate-spin" />
           加载中
         </div>
       )}
 
-      <div className={cn("grid grid-cols-2 md:grid-cols-4 gap-3 transition-opacity", isFetching && !isLoading ? "opacity-60" : "")}>
-        {data?.items.map((it) => (
-          <Link key={it.id} to={`/n/${it.id}`} className="rounded-xl bg-white border overflow-hidden hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
+      <div className={cn("grid grid-cols-2 md:grid-cols-4 gap-3 transition-opacity", isFetching && !isLoading && !isFetchingNextPage ? "opacity-60" : "")}>
+        {items.map((it) => (
+          <Link key={it.id} to={`/n/${it.id}`} state={{ backgroundLocation: location }} className="rounded-xl bg-white border overflow-hidden hover:shadow-md hover:-translate-y-0.5 transition-all duration-200">
             <div className="aspect-[3/4] bg-neutral-100">
               {it.cover_url ? (
                 <img src={it.cover_url} alt="" className="w-full h-full object-cover" />
@@ -202,7 +249,7 @@ export default function Home() {
                   className="inline-flex items-center gap-1 hover:text-brand"
                   onClick={(e) => {
                     e.preventDefault();
-                    const url = `${location.origin}/n/${it.id}`;
+                    const url = `${window.location.origin}/n/${it.id}`;
                     navigator.clipboard?.writeText(url);
                   }}
                 >
@@ -214,22 +261,44 @@ export default function Home() {
         ))}
       </div>
 
-      {/* pagination */}
-      {data && data.total > size && (
-        <div className="flex items-center justify-center gap-1 mt-6 flex-wrap">
-          {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-            <button
-              key={p}
-              onClick={() => updateParams({ page: p === 1 ? undefined : p })}
-              className={cn(
-                "w-8 h-8 rounded text-sm",
-                p === page ? "bg-brand text-white" : "bg-white border",
-              )}
-            >
-              {p}
-            </button>
-          ))}
-        </div>
+      {/* 触底加载 */}
+      <div ref={sentinelRef} aria-hidden className="h-1" />
+      <div className="mt-6 mb-2 flex items-center justify-center text-xs text-neutral-400">
+        {isFetchingNextPage ? (
+          <span className="inline-flex items-center gap-2">
+            <span className="inline-block w-3 h-3 border-2 border-neutral-300 border-t-brand rounded-full animate-spin" />
+            加载中
+          </span>
+        ) : !hasNextPage && total > 0 ? (
+          <span>已经到底了</span>
+        ) : null}
+      </div>
+
+      {/* 右下角工具按钮:回到顶部 / 刷新 */}
+      {createPortal(
+        <div className="fixed right-4 bottom-4 z-40 flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              contentTopRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+            title="回到顶部"
+            aria-label="回到顶部"
+            className="w-10 h-10 rounded-full bg-white border border-neutral-200 shadow-md flex items-center justify-center text-neutral-600 hover:text-brand hover:border-neutral-300"
+          >
+            <ArrowUp size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            title="刷新"
+            aria-label="刷新"
+            className="w-10 h-10 rounded-full bg-white border border-neutral-200 shadow-md flex items-center justify-center text-neutral-600 hover:text-brand hover:border-neutral-300"
+          >
+            <RefreshCw size={18} />
+          </button>
+        </div>,
+        document.body,
       )}
 
       {/* 右侧 Float Menu - portal 到 body 避免被 motion.div 的 transform 吞掉 fixed */}
