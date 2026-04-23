@@ -1,0 +1,15 @@
+apiVersion: v2
+name: variable-star
+description: 提名展示平台
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: mysql
+    version: "9.14.4"
+    repository: "https://charts.bitnami.com/bitnami"
+    condition: mysql.enabled
+  - name: redis
+    version: "19.1.0"
+    repository: "https://charts.bitnami.com/bitnami"
+    condition: redis.enabled

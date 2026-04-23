@@ -1,93 +1,107 @@
-# Variable Star
+# Variable Star · 提名展示平台
 
+内部员工提名/表彰平台。金键盘 + 金扳手两个奖项，小红书风格浏览，飞书 SSO 登录。
 
+## 功能
 
-## Getting started
+- 飞书 SSO 登录 + JWT 会话
+- 提名：实时搜索飞书同事、选奖项、填理由、上传图片
+- 主页：双列瀑布流（综合排序 / 最热 / 最新 / 最近三个月）
+- 详情页：图文 · 点赞 · 评论
+- 管理后台：表格审核（先审后发）· 通过/拒绝 · Excel 导出
+- 奖项解读页
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## 技术栈
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+| 层 | 选型 |
+| --- | --- |
+| 前端 | React 18 + Vite + TypeScript + Tailwind + TanStack Query |
+| 后端 | FastAPI + SQLAlchemy 2 + Alembic + Pydantic v2 |
+| 存储 | MySQL 8.0 · Redis · S3/MinIO |
+| 部署 | Docker · K8s · Helm |
 
-## Add your files
+## 本地开发
 
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/ee/gitlab-basics/add-file.html#add-a-file-using-the-command-line) or push an existing Git repository with the following command:
+```bash
+cp .env.example .env
+# 编辑 .env 配置飞书 App / S3；开发阶段可保持 DEV_FAKE_LOGIN=true
+docker compose up --build
+```
+
+- Web:      http://localhost:5173
+- API:      http://localhost:8000/api/health
+- MinIO UI: http://localhost:9001  (minioadmin / minioadmin)
+
+首次启动会执行 Alembic 迁移并种子两个奖项（`金键盘` / `金扳手`）。
+
+### 开发登录
+
+`.env` 中 `DEV_FAKE_LOGIN=true` 时，登录页有 "开发登录" 折叠项，可用任意 open_id 进入，方便没有飞书应用也能开发 UI。
+
+### 提升为管理员
+
+将飞书 `open_id` 添加到 `.env` 的 `ADMIN_OPEN_IDS`（逗号分隔），该用户下次登录即自动成为 admin；或直接 MySQL：
+
+```sql
+UPDATE users SET role='admin' WHERE feishu_open_id='xxx';
+```
+
+## 飞书应用权限
+
+后端调用的主要接口：
+
+- `authen/v1/oidc/access_token`、`authen/v1/user_info` — SSO 登录
+- `search/v1/user` — 实时搜索同事
+- `contact/v3/users/batch`、`contact/v3/departments/:id`、`contact/v3/departments/children` — 部门信息
+
+在飞书开放平台给应用授予对应的 "通讯录" 读权限即可。
+
+## 部署（K8s / Helm）
+
+```bash
+# 构建并推送镜像（请替换为你的 registry）
+docker build -t ghcr.io/your-org/variable-star-backend:0.1.0  -f deploy/docker/Dockerfile.backend  backend
+docker build -t ghcr.io/your-org/variable-star-frontend:0.1.0 -f deploy/docker/Dockerfile.frontend frontend
+docker push ghcr.io/your-org/variable-star-backend:0.1.0
+docker push ghcr.io/your-org/variable-star-frontend:0.1.0
+
+# 创建 Secret（APP_SECRET / FEISHU_* / S3_* / ADMIN_OPEN_IDS）
+kubectl create secret generic variable-star-secret \
+  --from-literal=APP_SECRET=xxx \
+  --from-literal=FEISHU_APP_ID=cli_xxx \
+  --from-literal=FEISHU_APP_SECRET=xxx \
+  --from-literal=FEISHU_REDIRECT_URI=https://nominate.example.com/login/callback \
+  --from-literal=S3_ENDPOINT=https://oss-cn-hangzhou.aliyuncs.com \
+  --from-literal=S3_PUBLIC_ENDPOINT=https://cdn.example.com \
+  --from-literal=S3_BUCKET=variable-star \
+  --from-literal=S3_ACCESS_KEY=xxx \
+  --from-literal=S3_SECRET_KEY=xxx \
+  --from-literal=ADMIN_OPEN_IDS=ou_xxx
+
+kubectl create secret generic variable-star-mysql-secret \
+  --from-literal=mysql-password=xxx \
+  --from-literal=mysql-root-password=xxx \
+  --from-literal=MYSQL_PASSWORD=xxx
+
+helm dep update deploy/helm/variable-star
+helm upgrade --install variable-star deploy/helm/variable-star \
+  --namespace variable-star --create-namespace \
+  -f deploy/helm/variable-star/values.yaml
+```
+
+## 目录
 
 ```
-cd existing_repo
-git remote add origin http://gitlab.zbl.local/lichaoqi/variable-star.git
-git branch -M main
-git push -uf origin main
+backend/          FastAPI 应用
+frontend/         React + Vite 前端
+deploy/docker/    Dockerfile（backend / frontend / frontend.dev）
+deploy/helm/      Helm chart
+docker-compose.yml 本地一键栈
 ```
 
-## Integrate with your tools
+## 后续计划
 
-- [ ] [Set up project integrations](http://gitlab.zbl.local/lichaoqi/variable-star/-/settings/integrations)
-
-## Collaborate with your team
-
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/ee/user/project/merge_requests/merge_when_pipeline_succeeds.html)
-
-## Test and Deploy
-
-Use the built-in continuous integration in GitLab.
-
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/index.html)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
-
-***
-
-# Editing this README
-
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
-
-## Suggestions for a good README
-
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+- 飞书机器人通知审核结果
+- 关键词搜索支持被提名人姓名
+- 详情页图片轮播（而非纵向列表）
+- 评论软删除后台界面

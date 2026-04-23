@@ -1,0 +1,53 @@
+image:
+  registry: ghcr.io/your-org
+  pullPolicy: IfNotPresent
+
+backend:
+  image:
+    repository: variable-star-backend
+    tag: "0.1.0"
+  replicas: 2
+  service:
+    port: 8000
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: 1000m, memory: 1Gi }
+  env:
+    APP_ENV: prod
+    DEV_FAKE_LOGIN: "false"
+  envFromSecret: variable-star-secret   # 挂载 APP_SECRET, FEISHU_*, S3_*
+
+frontend:
+  image:
+    repository: variable-star-frontend
+    tag: "0.1.0"
+  replicas: 2
+  service:
+    port: 80
+
+ingress:
+  enabled: true
+  className: nginx
+  host: nominate.example.com
+  tls:
+    enabled: true
+    secretName: variable-star-tls
+
+# 依赖子 chart
+mysql:
+  enabled: true
+  auth:
+    database: variable_star
+    username: app
+    existingSecret: variable-star-mysql-secret
+  primary:
+    persistence:
+      size: 20Gi
+
+redis:
+  enabled: true
+  auth:
+    enabled: false
+  master:
+    persistence:
+      size: 4Gi
